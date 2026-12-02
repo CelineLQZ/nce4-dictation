@@ -67,11 +67,13 @@ function Home({ lessons, st, go }) {
     acc.dict += p.dict; acc.trans += p.trans; acc.listened += p.listened ? 1 : 0; return acc;
   }, { dict: 0, trans: 0, listened: 0 });
   const listRef = useRef(null);
-  const [showAll, setShowAll] = useState(false);
-  // 折叠时只显示当前课附近的 6 课
-  const ci = Math.max(0, lessons.indexOf(next));
-  const from = Math.max(0, Math.min(ci - 1, lessons.length - 6));
-  const shown = showAll ? lessons : lessons.slice(from, from + 6);
+  // 课文列表是一个自带滚动的小窗口，打开时把当前课停在窗口中间
+  useEffect(() => {
+    const box = listRef.current, row = box?.querySelector('.lesson-row.current');
+    if (!box || !row) return;
+    const b = box.getBoundingClientRect(), r = row.getBoundingClientRect();
+    box.scrollTop += (r.top - b.top) - (b.height / 2 - r.height / 2);
+  }, []);
 
   return (
     <div className="app-screen">
@@ -108,9 +110,9 @@ function Home({ lessons, st, go }) {
           <div className="chev">›</div>
         </div>
 
-        <div className="section-h"><h3>{showAll ? '全部课文' : '课文'}</h3><span className="aside">{showAll ? `${lessons.length} 课` : `第 ${shown[0].n}–${shown[shown.length - 1].n} 课`}</span></div>
-        <div className="lesson-list" ref={listRef}>
-          {shown.map(l => {
+        <div className="section-h"><h3>全部课文</h3><span className="aside">{lessons.length} 课</span></div>
+        <div className="lesson-list scroll" ref={listRef}>
+          {lessons.map(l => {
             const p = lessonProgress(st, l);
             const complete = p.dict >= p.dictTotal && p.trans >= p.transTotal;
             return (
@@ -129,9 +131,6 @@ function Home({ lessons, st, go }) {
             );
           })}
         </div>
-        <button className={'more-btn' + (showAll ? ' open' : '')} onClick={() => setShowAll(!showAll)}>
-          {showAll ? '收起' : `展开全部 ${lessons.length} 课`} <span className="caret">▾</span>
-        </button>
       </div>
     </div>
   );
