@@ -574,6 +574,78 @@ function DiffView({ result }) {
 // items: [{ n, g }]  (lesson number + group index)
 // Each card: Chinese prompt → write English → 批改 shows the original with a word diff
 // → 重写 hides it again so the sentence can be rewritten from memory. Swipe / ← → to move.
+/* ── Voice: speech recognition (manual start/stop, auto-reconnect) + throwaway recording ── */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const CAN_REC = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+function useVoice(lang) {
+  const [on, setOn] = useState(false);
+  const [note, setNote] = useState('');
+  const r = useRef({});
+  const kill = x => {
+    x.want = false;
+    try { x.rec && x.rec.abort(); } catch (e) {}
+    try { x.mr && x.mr.state === 'recording' && x.mr.stop(); } catch (e) {}
+    x.stream && x.stream.getTracks().forEach(t => t.stop());
+  };
+  useEffect(() => () => kill(r.current), []);
+  const listen = x => {
+    const rec = x.rec = new SR();
+    rec.lang = lang; rec.continuous = true; rec.interimResults = true;
+    x.cur = '';
+    rec.onresult = e => {
+      let fin = '', interim = '';
+      for (let i = 0; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) fin += t + ' '; else interim += t;
+      }
+      x.cur = fin;
+      x.onText((x.base + x.done + fin + interim).replace(/\s+/g, ' ').trimStart());
+    };
+    rec.onerror = e => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      x.noSR = true;
+      setNote({ 'not-allowed': '浏览器没允许语音识别，这次只录了音', 'service-not-allowed': '浏览器没允许语音识别，这次只录了音',
+        network: '语音识别需要联网，这次只录了音', 'audio-capture': '麦克风被占用，语音识别没启动' }[e.error] || '语音识别出错：' + e.error);
+    };
+    // Chrome ends a session after a long silence or ~1 min; keep going until the user presses 结束
+    rec.onend = () => {
+      x.done += x.cur; x.cur = '';
+      if (x.want && !x.noSR) { try { listen(x); } catch (e) {} }
+    };
+    rec.start();
+  };
+  const start = async (base, onText, onRec) => {
+    kill(r.current);
+    const x = r.current = { want: true, base: base.trim() ? base.trim() + ' ' : '', done: '', cur: '', onText, chunks: [] };
+    setNote(''); setOn(true);
+    if (CAN_REC) {
+      try {
+        x.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        if (!x.want) { x.stream.getTracks().forEach(t => t.stop()); return; }
+        const mr = x.mr = new MediaRecorder(x.stream);
+        mr.ondataavailable = e => { if (e.data.size) x.chunks.push(e.data); };
+        mr.onstop = () => {
+          if (x.chunks.length) onRec(URL.createObjectURL(new Blob(x.chunks, { type: mr.mimeType || 'audio/webm' })));
+          x.stream.getTracks().forEach(t => t.stop());
+        };
+        mr.start();
+      } catch (e) {
+        if (!SR) { setNote('没有拿到麦克风权限'); setOn(false); x.want = false; return; }
+      }
+    }
+    if (SR) { try { listen(x); } catch (e) { setNote('语音识别启动失败'); } }
+    else setNote('这个浏览器不支持语音识别（可用 Chrome / Edge / Safari），这次只录音');
+  };
+  const stop = () => {
+    const x = r.current; x.want = false;
+    try { x.rec && x.rec.stop(); } catch (e) {}
+    try { x.mr && x.mr.state === 'recording' && x.mr.stop(); } catch (e) {}
+    setOn(false);
+  };
+  return { on, note, start, stop, supported: !!SR || CAN_REC };
+}
+const IMic = ({ size = 18 }) => <Svg size={size} sw={2.2}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></Svg>;
+
 function Translate({ lessons, items, st, setSt, title, onDone, back }) {
   const bestOf = it => transScore((st.lessons[it.n]?.trans || {})[it.g]);
   const startAt = useMemo(() => {
@@ -595,15 +667,49 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
   const lesson = lessons.find(l => l.n === it.n);
   const group = lesson.groups[it.g];
   const english = group.en.map(i => lesson.sentences[i].en).join(' ');
-  const card = cards[cur] || { text: '', result: null, attempts: [] };
-  const setCard = patch => setCards(c => ({ ...c, [cur]: { ...card, ...patch } }));
-  const playEn = () => {
+  const BLANK = { text: '', result: null, attempts: [], rec: null };
+  const card = cards[cur] || BLANK;
+  const patchCard = (k, patch) => setCards(c => ({ ...c, [k]: { ...BLANK, ...c[k], ...patch } }));
+  const setCard = patch => patchCard(cur, patch);
+  const voice = useVoice(st.settings.accent === 'AmE' ? 'en-US' : 'en-GB');
+  const mine = useRef(null);
+  if (!mine.current) mine.current = new Audio();
+  const [minePlaying, setMinePlaying] = useState(false);
+  useEffect(() => {
+    const m = mine.current, on = () => setMinePlaying(true), off = () => setMinePlaying(false);
+    m.addEventListener('play', on); m.addEventListener('pause', off); m.addEventListener('ended', off);
+    return () => { m.pause(); m.removeEventListener('play', on); m.removeEventListener('pause', off); m.removeEventListener('ended', off); };
+  }, []);
+  // 录音只留在内存里：离开页面就释放
+  const urls = useRef([]);
+  useEffect(() => () => urls.current.forEach(u => URL.revokeObjectURL(u)), []);
+  const stopMine = () => mine.current.pause();
+  const playEn = onEnd => {
+    stopMine();
     const p = groupPlay(lesson, it.g, st.settings.accent); if (!p) return;
-    audio.load(audioSrc(lesson, p.acc)); audio.playRange(p.range[0], p.range[1], 1);
+    audio.load(audioSrc(lesson, p.acc)); audio.playRange(p.range[0], p.range[1], 1, onEnd);
+  };
+  const playMine = () => {
+    if (!card.rec) return;
+    audio.pause();
+    const m = mine.current;
+    if (!m.paused) { m.pause(); return; }
+    if (m.src !== card.rec) m.src = card.rec;
+    m.currentTime = 0; m.play().catch(() => {});
+  };
+  const compare = () => { playEn(() => setTimeout(playMine, 350)); };
+  const toggleMic = () => {
+    if (voice.on) { voice.stop(); return; }
+    audio.pause(); stopMine();
+    const k = cur;
+    voice.start(card.text, text => patchCard(k, { text }), url => {
+      urls.current.push(url);
+      setCards(c => { const old = c[k]?.rec; if (old) { URL.revokeObjectURL(old); } return { ...c, [k]: { ...BLANK, ...c[k], rec: url } }; });
+    });
   };
 
   useEffect(() => {
-    audio.pause();
+    audio.pause(); stopMine(); voice.on && voice.stop();
     if (!card.result) setTimeout(() => taRef.current?.focus(), 50);
     stripRef.current?.querySelector('.dot-btn.cur')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
   }, [cur]);
@@ -617,6 +723,7 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
   };
 
   const grade = () => {
+    if (voice.on) voice.stop();
     if (!card.text.trim() || card.result) return;
     const r = NCE.diffWords(english, card.text);
     setCard({ result: r, attempts: [...card.attempts, r.score] });
@@ -633,10 +740,10 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
         lessons: { ...s.lessons, [it.n]: { ...lp, trans: { ...(lp.trans || {}), [it.g]: best } } } };
     });
   };
-  const rewrite = () => { audio.pause(); setCard({ text: '', result: null }); setTimeout(() => taRef.current?.focus(), 30); };
-  const edit = () => { audio.pause(); setCard({ result: null }); setTimeout(() => taRef.current?.focus(), 30); };
+  const rewrite = () => { audio.pause(); stopMine(); setCard({ text: '', result: null, rec: null }); setTimeout(() => taRef.current?.focus(), 30); };
+  const edit = () => { audio.pause(); stopMine(); setCard({ result: null }); setTimeout(() => taRef.current?.focus(), 30); };
   const finish = () => {
-    audio.pause();
+    audio.pause(); stopMine(); voice.on && voice.stop();
     onDone(items.map((x, k) => {
       const s = cards[k]?.attempts?.length ? Math.max(...cards[k].attempts) : null;
       return { ...x, score: s };
@@ -650,6 +757,7 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
         e.preventDefault();
         if (!card.result) grade(); else rewrite();
       } else if (e.key === 'Tab') { e.preventDefault(); if (card.result) playEn(); }
+      else if (e.altKey && e.code === 'KeyM') { e.preventDefault(); if (!card.result) toggleMic(); }
       else if (!typing || e.altKey) {
         if (e.key === 'ArrowRight') { e.preventDefault(); go(cur + 1, 1); }
         if (e.key === 'ArrowLeft') { e.preventDefault(); go(cur - 1, -1); }
@@ -710,13 +818,25 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
 
             {!card.result ? (
               <>
-                <textarea ref={taRef} autoFocus className="answer" value={card.text} onChange={e => setCard({ text: e.target.value })}
-                  placeholder={card.attempts.length ? `第 ${card.attempts.length + 1} 次，凭记忆再写一遍…` : '写出英文…'}
+                <textarea ref={taRef} autoFocus className={'answer' + (voice.on ? ' listening' : '')} value={card.text} readOnly={voice.on}
+                  onChange={e => setCard({ text: e.target.value })}
+                  placeholder={voice.on ? '在听…说完按「结束」' : card.attempts.length ? `第 ${card.attempts.length + 1} 次，凭记忆再写一遍或说一遍…` : '写出英文，或按 🎙 说出来…'}
                   autoCapitalize="sentences" autoCorrect="off" spellCheck={false} />
+                {voice.supported && (
+                  <div className="voice-row">
+                    <button className={'mic-btn' + (voice.on ? ' on' : '')} onClick={toggleMic}>
+                      {voice.on ? <><span className="rec-dot" /> 结束</> : <><IMic /> {card.text.trim() ? '接着说' : '说英文'}</>}
+                    </button>
+                    {card.rec && !voice.on && (
+                      <button className={'soft-btn' + (minePlaying ? ' on' : '')} onClick={playMine}>{minePlaying ? '■ 停' : '▶ 我的录音'}</button>
+                    )}
+                    <span className="voice-note">{voice.on ? '停顿多久都不会断，说完按结束' : voice.note}</span>
+                  </div>
+                )}
                 <div className="btn-row">
                   <button className="btn accent" onClick={grade} disabled={!card.text.trim()}>批改</button>
                 </div>
-                <div className="hint"><kbd>Enter</kbd> 批改 · <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> 换句（不在输入框时直接按 ←/→，或左右滑动卡片）</div>
+                <div className="hint"><kbd>Enter</kbd> 批改 · <kbd>Alt</kbd>+<kbd>M</kbd> 开始 / 结束说 · <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> 换句（不在输入框时直接按 ←/→，或左右滑动卡片）</div>
               </>
             ) : (
               <div className="reveal">
@@ -726,10 +846,14 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
                 <DiffView result={card.result} />
                 <div className="card-kicker" style={{ margin: '16px 0 6px' }}>原文</div>
                 <div className="en">{english}</div>
-                <div className="audio-row" style={{ marginTop: 12 }}>
+                <div className="audio-row" style={{ marginTop: 12, flexWrap: 'wrap', gap: 8 }}>
                   <button className="soft-btn" onClick={() => (a.paused ? playEn() : audio.pause())}>
                     <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>{a.paused ? <IPlay size={14} /> : <IPause size={14} />} 原声</span>
                   </button>
+                  {card.rec && <>
+                    <button className={'soft-btn' + (minePlaying ? ' on' : '')} onClick={playMine}>{minePlaying ? '■ 停' : '▶ 我的录音'}</button>
+                    <button className="soft-btn" onClick={compare}>⇄ 原声→我的</button>
+                  </>}
                 </div>
                 <div className="btn-row">
                   <button className="btn ghost" onClick={edit}>在原答案上改</button>

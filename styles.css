@@ -323,3 +323,10 @@ button.pill:disabled { opacity: .5; cursor: default; }
 
 .btn-row .btn { padding-left: 10px; padding-right: 10px; white-space: nowrap; }
 .lesson-list.scroll { max-height: 340px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; margin-bottom: 24px; }
+.voice-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.mic-btn { display: inline-flex; align-items: center; gap: 7px; border: 0; border-radius: 999px; padding: 10px 16px; font: inherit; font-weight: 800; font-size: 15px; background: var(--brand); color: #fff; cursor: pointer; box-shadow: 0 4px 10px var(--brand-shadow); }
+.mic-btn.on { background: var(--forgot); box-shadow: 0 0 0 0 rgba(176,67,47,.45); animation: micpulse 1.4s infinite; }
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #fff; }
+@keyframes micpulse { 0% { box-shadow: 0 0 0 0 rgba(176,67,47,.45); } 70% { box-shadow: 0 0 0 12px rgba(176,67,47,0); } 100% { box-shadow: 0 0 0 0 rgba(176,67,47,0); } }
+.voice-note { font-size: 13px; color: var(--ink-soft); flex: 1 1 140px; }
+.answer.listening { border-color: var(--forgot); background: #fffaf7; }
