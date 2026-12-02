@@ -61,7 +61,11 @@ def snap(b, sil, window):
     return min(a + 0.22, (a + e) / 2), max(e - 0.18, (a + e) / 2)
 
 
-def time_lesson(lesson, wpath, sil):
+OVERRIDES_P = ROOT / 'scripts/boundary_overrides.json'
+OVERRIDES = json.loads(OVERRIDES_P.read_text()) if OVERRIDES_P.exists() else {}
+
+
+def time_lesson(lesson, wpath, sil, acc=None):
     ww = whisper_words(wpath)
     # flat list of text words: (sentence index, raw, norm)
     tw = []
@@ -106,6 +110,11 @@ def time_lesson(lesson, wpath, sil):
     last = end[by_sent[sents[-1]['i']][-1]]
     after = [a for a, e in sil if a >= last - 0.5]
     s_end[-1] = (after[0] + 0.25) if after else last + 0.7
+    # hand-verified boundary fixes (scripts/fix_bleed.py): sentence end ran into the next sentence
+    for idx in range(len(sents) - 1):
+        o = OVERRIDES.get(f'{lesson["n"]}|{acc}|{idx}')
+        if o:
+            s_end[idx], s_start[idx + 1] = o
     timing, chunks = [], []
     for idx, s in enumerate(sents):
         ks = by_sent[s['i']]
@@ -154,7 +163,7 @@ for L in lessons:
         wj = ROOT / f'raw/whisper/{acc}/NCE4_{L["n"]:02d}.json'
         if not mp3.exists() or not wj.exists():
             continue
-        t, c, quality = time_lesson(L, wj, silences(mp3))
+        t, c, quality = time_lesson(L, wj, silences(mp3), acc)
         audio[acc] = f'audio/{acc}/NCE4_{L["n"]:02d}.mp3'
         t_by[acc], c_by[acc], q[acc] = t, c, quality
     if not audio:

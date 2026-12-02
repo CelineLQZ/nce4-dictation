@@ -320,3 +320,8 @@ button { cursor: pointer; }
 .score-tag.small { font-size: 11px; padding: 3px 7px; }
 button.pill:disabled { opacity: .5; cursor: default; }
 .sent.noaudio { color: var(--ink-faint); text-decoration: underline dotted var(--line); cursor: default; }
+
+.more-btn { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin: 10px 0 24px; padding: 12px; border: 1.5px dashed var(--line); border-radius: 14px; background: transparent; color: var(--brand); font: inherit; font-weight: 700; cursor: pointer; }
+.more-btn .caret { transition: transform .2s; display: inline-block; }
+.more-btn.open .caret { transform: rotate(180deg); }
+.btn-row .btn { padding-left: 10px; padding-right: 10px; white-space: nowrap; }

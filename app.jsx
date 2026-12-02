@@ -67,10 +67,11 @@ function Home({ lessons, st, go }) {
     acc.dict += p.dict; acc.trans += p.trans; acc.listened += p.listened ? 1 : 0; return acc;
   }, { dict: 0, trans: 0, listened: 0 });
   const listRef = useRef(null);
-  useEffect(() => {
-    const el = listRef.current?.querySelector('.lesson-row.current');
-    if (el && next.n > 6) el.scrollIntoView({ block: 'center' });
-  }, []);
+  const [showAll, setShowAll] = useState(false);
+  // 折叠时只显示当前课附近的 6 课
+  const ci = Math.max(0, lessons.indexOf(next));
+  const from = Math.max(0, Math.min(ci - 1, lessons.length - 6));
+  const shown = showAll ? lessons : lessons.slice(from, from + 6);
 
   return (
     <div className="app-screen">
@@ -107,9 +108,9 @@ function Home({ lessons, st, go }) {
           <div className="chev">›</div>
         </div>
 
-        <div className="section-h"><h3>全部课文</h3><span className="aside">48 课</span></div>
+        <div className="section-h"><h3>{showAll ? '全部课文' : '课文'}</h3><span className="aside">{showAll ? `${lessons.length} 课` : `第 ${shown[0].n}–${shown[shown.length - 1].n} 课`}</span></div>
         <div className="lesson-list" ref={listRef}>
-          {lessons.map(l => {
+          {shown.map(l => {
             const p = lessonProgress(st, l);
             const complete = p.dict >= p.dictTotal && p.trans >= p.transTotal;
             return (
@@ -128,6 +129,9 @@ function Home({ lessons, st, go }) {
             );
           })}
         </div>
+        <button className={'more-btn' + (showAll ? ' open' : '')} onClick={() => setShowAll(!showAll)}>
+          {showAll ? '收起' : `展开全部 ${lessons.length} 课`} <span className="caret">▾</span>
+        </button>
       </div>
     </div>
   );
@@ -420,7 +424,7 @@ function Dictation({ lessons, items, st, setSt, title, onDone, back }) {
     if (result) return;
     const r = NCE.diffWords(sent.en, text);
     setResult(r);
-    setResults(rs => [...rs, { ...it, score: r.score }]);
+    setResults(rs => [...rs.filter(x => x.n !== it.n || x.i !== it.i), { ...it, score: r.score }]);
     setSt(s => {
       const lp = s.lessons[it.n] || {};
       const best = Math.max(r.score, (lp.dict || {})[it.i] ?? 0);
@@ -432,6 +436,12 @@ function Dictation({ lessons, items, st, setSt, title, onDone, back }) {
         lessons: { ...s.lessons, [it.n]: { ...lp, dict: { ...(lp.dict || {}), [it.i]: best } } } };
     });
   };
+  // 看完答案再听写一遍同一句：清空、重新判分（错句本按这次结果更新）
+  const redo = () => {
+    audio.pause(); setText(''); setResult(null); setStep(0); setPlayingChunk(null); rangeRef.current = null;
+    setTimeout(() => taRef.current?.focus(), 0);
+    if (st.settings.autoplay) setTimeout(() => (stepping ? playChunk(0) : playWhole()), 250);
+  };
   const next = () => {
     audio.pause();
     if (cur + 1 >= items.length) onDone(results);
@@ -441,6 +451,7 @@ function Dictation({ lessons, items, st, setSt, title, onDone, back }) {
   useEffect(() => {
     const onKey = e => {
       if (e.key === 'Tab') { e.preventDefault(); e.shiftKey ? rewind() : toggle(); }
+      else if (result && (e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey) { e.preventDefault(); redo(); }
       else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); result ? next() : (text.trim() ? check() : toggle()); }
       else if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
         const k = Number(e.code.slice(5)) - 1; if (chunks[k]) { e.preventDefault(); setStep(k); playChunk(k); }
@@ -522,13 +533,14 @@ function Dictation({ lessons, items, st, setSt, title, onDone, back }) {
               ) : (
                 <>
                   <button className="btn ghost" onClick={playWhole}>再听整句</button>
+                  <button className="btn ghost" onClick={redo}>重新听写</button>
                   <button className="btn" onClick={next}>{cur + 1 >= items.length ? '完成' : '下一句'}</button>
                 </>
               )}
             </div>
             {!result && <button className="link-btn" onClick={() => { setText(''); check(); }}>听不出来，直接看答案</button>}
             <div className="hint">
-              <kbd>Tab</kbd> 暂停 / 继续{stepping ? ' / 下一段' : ''} · <kbd>Shift</kbd>+<kbd>Tab</kbd> 退 2 秒 · <kbd>Enter</kbd> 对答案 / 下一句
+              <kbd>Tab</kbd> 暂停 / 继续{stepping ? ' / 下一段' : ''} · <kbd>Shift</kbd>+<kbd>Tab</kbd> 退 2 秒 · <kbd>Enter</kbd> 对答案 / 下一句{result ? <> · <kbd>R</kbd> 重新听写</> : null}
               {chunks.length > 1 ? <> · <kbd>Alt</kbd>+<kbd>1</kbd>… 第几段</> : null}
             </div>
           </div>

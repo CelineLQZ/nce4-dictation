@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(sys.argv[1])
 raw = json.loads((ROOT / 'raw/lessons_raw.json').read_text())
 
-ABBR = ['Mr.', 'Mrs.', 'Dr.', 'St.', 'Mt.', 'Jr.', 'Sr.', 'e.g.', 'i.e.', 'etc.', 'U.S.', 'U.K.', 'vs.', 'No.', 'p.m.', 'a.m.', 'Co.', 'Inc.', 'Ltd.']
+ABBR = ['Ph. D.', 'Ph.D.', 'Mr.', 'Mrs.', 'Dr.', 'St.', 'Mt.', 'Jr.', 'Sr.', 'e.g.', 'i.e.', 'etc.', 'U.S.', 'U.K.', 'vs.', 'No.', 'p.m.', 'a.m.', 'Co.', 'Inc.', 'Ltd.']
 
 
 def split_en(par):
