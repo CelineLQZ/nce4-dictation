@@ -1,0 +1,6 @@
+# Source pages, audio and Whisper output stay local (large / copyrighted).
+raw/
+audio
+.DS_Store
+.claude/settings.local.json
+__pycache__/

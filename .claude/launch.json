@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "nce4-dictation", "runtimeExecutable": "bash", "runtimeArgs": ["-c", "python3 serve.py $PORT"], "port": 3010, "autoPort": true }
+  ]
+}
