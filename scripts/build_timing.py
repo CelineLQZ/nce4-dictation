@@ -155,6 +155,12 @@ def make_chunks(raws, starts, s0, s1, sil, dash=()):
     return out
 
 
+# 直译（按英文语序的中文），每课一个列表，和 sentences 一一对应：data/zl/*.json
+import glob
+ZL = {}
+for f in sorted(glob.glob(str(ROOT / 'data/zl/*.json'))):
+    ZL.update(json.loads(Path(f).read_text()))
+
 out, report = [], []
 for L in lessons:
     audio, t_by, c_by, q = {}, {}, {}, {}
@@ -174,6 +180,7 @@ for L in lessons:
         'question': L['question'], 'source': L['source'], 'audio': audio,
         'sentences': [{
             'en': s['en'], 'p': paragraphs.index(s['p']),
+            'zl': (ZL.get(str(L['n'])) or [None] * len(L['sentences']))[k],
             't': {acc: t_by[acc][k] for acc in audio},
             'chunks': {acc: c_by[acc][k] for acc in audio},
         } for k, s in enumerate(L['sentences'])],

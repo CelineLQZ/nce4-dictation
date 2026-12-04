@@ -674,6 +674,10 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
   const lesson = lessons.find(l => l.n === it.n);
   const group = lesson.groups[it.g];
   const english = group.en.map(i => lesson.sentences[i].en).join(' ');
+  // 直译：按英文语序的中文（逐句），意译：原网站的参考译文
+  const literal = group.en.map(i => lesson.sentences[i].zl).filter(Boolean).join('');
+  const zhMode = st.settings.zhMode === 'free' || !literal ? 'free' : 'literal';
+  const setZhMode = m => setSt(s => ({ ...s, settings: { ...s.settings, zhMode: m } }));
   const BLANK = { text: '', result: null, attempts: [], rec: null };
   const card = cards[cur] || BLANK;
   const patchCard = (k, patch) => setCards(c => ({ ...c, [k]: { ...BLANK, ...c[k], ...patch } }));
@@ -821,7 +825,13 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
                 {card.attempts.map((s, k) => <span key={k} className={'score-tag small ' + scoreClass(s)}>{Math.round(s * 100)}</span>)}
               </div>
             </div>
-            <div className="zh-prompt">{group.zh}</div>
+            {literal && (
+              <div className="seg zh-toggle">
+                <button className={'opt' + (zhMode === 'literal' ? ' active' : '')} onClick={() => setZhMode('literal')}>直译</button>
+                <button className={'opt' + (zhMode === 'free' ? ' active' : '')} onClick={() => setZhMode('free')}>意译</button>
+              </div>
+            )}
+            <div className="zh-prompt">{zhMode === 'literal' ? literal : group.zh}</div>
 
             {!card.result ? (
               <>

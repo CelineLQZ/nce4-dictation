@@ -331,3 +331,5 @@ button.pill:disabled { opacity: .5; cursor: default; }
 .voice-note { font-size: 13px; color: var(--ink-soft); flex: 1 1 140px; }
 .answer.listening { border-color: var(--forgot); background: #fffaf7; }
 .mic-btn.small { padding: 8px 13px; font-size: 14px; }
+.seg.zh-toggle { display: inline-flex; margin-bottom: 10px; }
+.seg.zh-toggle .opt { padding: 5px 14px; font-size: 13px; }
