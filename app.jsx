@@ -577,6 +577,10 @@ function DiffView({ result }) {
 /* ── Voice: speech recognition (manual start/stop, auto-reconnect) + throwaway recording ── */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const CAN_REC = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+// 手机上麦克风同一时间只能给一个用：录音占着麦克风时语音识别收不到声音。
+// 所以手机上「说英文」只做识别，录音另外用「跟读录音」按钮。
+// 安卓 Chrome 的连续识别会重复出词，手机上改成一句一段、结束后自动接上。
+const MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 function useVoice(lang) {
   const [on, setOn] = useState(false);
   const [note, setNote] = useState('');
@@ -590,7 +594,7 @@ function useVoice(lang) {
   useEffect(() => () => kill(r.current), []);
   const listen = x => {
     const rec = x.rec = new SR();
-    rec.lang = lang; rec.continuous = true; rec.interimResults = true;
+    rec.lang = lang; rec.continuous = !MOBILE; rec.interimResults = true;
     x.cur = '';
     rec.onresult = e => {
       let fin = '', interim = '';
@@ -614,11 +618,14 @@ function useVoice(lang) {
     };
     rec.start();
   };
-  const start = async (base, onText, onRec) => {
+  // mode: 'speak' = 识别（电脑上同时录音）；'record' = 只录音
+  const [mode, setMode] = useState(null);
+  const start = async (base, onText, onRec, m = 'speak') => {
     kill(r.current);
     const x = r.current = { want: true, base: base.trim() ? base.trim() + ' ' : '', done: '', cur: '', onText, chunks: [] };
-    setNote(''); setOn(true);
-    if (CAN_REC) {
+    setNote(''); setOn(true); setMode(m);
+    const recognize = m === 'speak' && !!SR;
+    if (CAN_REC && (m === 'record' || !MOBILE || !SR)) {
       try {
         x.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
         if (!x.want) { x.stream.getTracks().forEach(t => t.stop()); return; }
@@ -630,11 +637,11 @@ function useVoice(lang) {
         };
         mr.start();
       } catch (e) {
-        if (!SR) { setNote('没有拿到麦克风权限'); setOn(false); x.want = false; return; }
+        if (!recognize) { setNote('没有拿到麦克风权限'); setOn(false); x.want = false; return; }
       }
     }
-    if (SR) { try { listen(x); } catch (e) { setNote('语音识别启动失败'); } }
-    else setNote('这个浏览器不支持语音识别（可用 Chrome / Edge / Safari），这次只录音');
+    if (recognize) { try { listen(x); } catch (e) { setNote('语音识别启动失败'); } }
+    else if (m === 'speak') setNote('这个浏览器不支持语音识别（可用 Chrome / Edge / Safari），这次只录音');
   };
   const stop = () => {
     const x = r.current; x.want = false;
@@ -642,7 +649,7 @@ function useVoice(lang) {
     try { x.mr && x.mr.state === 'recording' && x.mr.stop(); } catch (e) {}
     setOn(false);
   };
-  return { on, note, start, stop, supported: !!SR || CAN_REC };
+  return { on, mode, note, start, stop, supported: !!SR || CAN_REC, canRec: CAN_REC };
 }
 const IMic = ({ size = 18 }) => <Svg size={size} sw={2.2}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></Svg>;
 
@@ -698,14 +705,14 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
     m.currentTime = 0; m.play().catch(() => {});
   };
   const compare = () => { playEn(() => setTimeout(playMine, 350)); };
-  const toggleMic = () => {
+  const toggleMic = (m = 'speak') => {
     if (voice.on) { voice.stop(); return; }
     audio.pause(); stopMine();
     const k = cur;
-    voice.start(card.text, text => patchCard(k, { text }), url => {
+    voice.start(m === 'speak' ? card.text : '', m === 'speak' ? (text => patchCard(k, { text })) : (() => {}), url => {
       urls.current.push(url);
       setCards(c => { const old = c[k]?.rec; if (old) { URL.revokeObjectURL(old); } return { ...c, [k]: { ...BLANK, ...c[k], rec: url } }; });
-    });
+    }, m);
   };
 
   useEffect(() => {
@@ -740,8 +747,8 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
         lessons: { ...s.lessons, [it.n]: { ...lp, trans: { ...(lp.trans || {}), [it.g]: best } } } };
     });
   };
-  const rewrite = () => { audio.pause(); stopMine(); setCard({ text: '', result: null, rec: null }); setTimeout(() => taRef.current?.focus(), 30); };
-  const edit = () => { audio.pause(); stopMine(); setCard({ result: null }); setTimeout(() => taRef.current?.focus(), 30); };
+  const rewrite = () => { voice.on && voice.stop(); audio.pause(); stopMine(); setCard({ text: '', result: null, rec: null }); setTimeout(() => taRef.current?.focus(), 30); };
+  const edit = () => { voice.on && voice.stop(); audio.pause(); stopMine(); setCard({ result: null }); setTimeout(() => taRef.current?.focus(), 30); };
   const finish = () => {
     audio.pause(); stopMine(); voice.on && voice.stop();
     onDone(items.map((x, k) => {
@@ -824,13 +831,13 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
                   autoCapitalize="sentences" autoCorrect="off" spellCheck={false} />
                 {voice.supported && (
                   <div className="voice-row">
-                    <button className={'mic-btn' + (voice.on ? ' on' : '')} onClick={toggleMic}>
+                    <button className={'mic-btn' + (voice.on ? ' on' : '')} onClick={() => toggleMic('speak')}>
                       {voice.on ? <><span className="rec-dot" /> 结束</> : <><IMic /> {card.text.trim() ? '接着说' : '说英文'}</>}
                     </button>
                     {card.rec && !voice.on && (
                       <button className={'soft-btn' + (minePlaying ? ' on' : '')} onClick={playMine}>{minePlaying ? '■ 停' : '▶ 我的录音'}</button>
                     )}
-                    <span className="voice-note">{voice.on ? '停顿多久都不会断，说完按结束' : voice.note}</span>
+                    <span className="voice-note">{voice.on ? '停顿多久都不会断，说完按结束' : voice.note || (MOBILE && !card.rec ? '批改后可以跟读录音，和原声对比' : '')}</span>
                   </div>
                 )}
                 <div className="btn-row">
@@ -850,7 +857,12 @@ function Translate({ lessons, items, st, setSt, title, onDone, back }) {
                   <button className="soft-btn" onClick={() => (a.paused ? playEn() : audio.pause())}>
                     <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>{a.paused ? <IPlay size={14} /> : <IPause size={14} />} 原声</span>
                   </button>
-                  {card.rec && <>
+                  {voice.canRec && (
+                    <button className={'mic-btn small' + (voice.on ? ' on' : '')} onClick={() => toggleMic('record')}>
+                      {voice.on ? <><span className="rec-dot" /> 结束录音</> : <><IMic size={15} /> {card.rec ? '重录' : '跟读录音'}</>}
+                    </button>
+                  )}
+                  {card.rec && !voice.on && <>
                     <button className={'soft-btn' + (minePlaying ? ' on' : '')} onClick={playMine}>{minePlaying ? '■ 停' : '▶ 我的录音'}</button>
                     <button className="soft-btn" onClick={compare}>⇄ 原声→我的</button>
                   </>}
